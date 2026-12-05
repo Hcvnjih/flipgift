@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>FlipGift</title>
+    <script src="https://telegram.org"></script>
+    <script src="https://cloudflare.com"></script>
+    <style>
+        * { box-sizing: border-box; user-select: none; margin: 0; padding: 0; }
+        body {
+            background: radial-gradient(circle at top, #1b2234 0%, #0d0f14 100%);
+            color: #fff; font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+            display: flex; flex-direction: column; align-items: center;
+            height: 100vh; overflow: hidden;
+        }
+        #top-bar {
+            width: 100%; max-width: 380px; padding: 15px 20px;
+            display: flex; justify-content: space-between; align-items: center;
+            font-size: 17px; font-weight: bold;
+        }
+        .badge {
+            background: rgba(30, 34, 45, 0.8); padding: 8px 16px; border-radius: 14px;
+            border: 1px solid rgba(46, 166, 255, 0.3); box-shadow: 0 4px 12px rgba(0,0,0,0.3);
+        }
+        #game-container {
+            position: relative; width: 340px; height: 480px;
+            background: rgba(24, 27, 36, 0.6); border: 2px solid rgba(46, 166, 255, 0.4);
+            border-top: none; border-radius: 0 0 20px 20px;
+            box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+        }
+        #danger-line {
+            position: absolute; top: 75px; left: 0; width: 100%;
+            border-top: 2px dashed rgba(255, 71, 87, 0.7); pointer-events: none;
+        }
+        #modal {
+            display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.85); justify-content: center; align-items: center; z-index: 20;
+        }
+        .modal-box {
+            background: #1a1e29; padding: 25px; border-radius: 20px;
+            text-align: center; width: 85%; max-width: 320px; border: 1px solid #2e3548;
+        }
+        button {
+            background: linear-gradient(135deg, #2ea6ff, #0077ff); color: #fff; border: none;
+            padding: 14px; font-size: 16px; font-weight: bold; border-radius: 12px;
+            width: 100%; margin-top: 12px; cursor: pointer;
+        }
+        .btn-bonus { background: linear-gradient(135deg, #2ed573, #1eae58); color: #0a140d; }
+    </style>
+</head>
+<body>
+    <div id="top-bar">
+        <div class="badge">⭐ Очки: <span id="score">0</span></div>
+        <div class="badge">Далі: <span id="next-gift">🍬</span></div>
+    </div>
+    <div id="game-container">
+        <div id="danger-line"></div>
+    </div>
+
+    <div id="modal">
+        <div class="modal-box">
+            <h2>Стакан заповнено!</h2>
+            <p style="margin: 10px 0; color: #aaa;">Твій рахунок: <b id="final-score" style="color:#fff">0</b></p>
+            <button class="btn-bonus" onclick="useSponsorBonus()">🎁 Підписатися і прибрати дрібні</button>
+            <button onclick="location.reload()">Грати заново</button>
+        </div>
+    </div>
+
+    <script>
+        const tg = window.Telegram.WebApp;
+        tg.ready(); tg.expand();
+
+        const GIFTS = [
+            { level: 0, emoji: '🍬', radius: 18, score: 2 },
+            { level: 1, emoji: '🌹', radius: 24, score: 4 },
+            { level: 2, emoji: '🧸', radius: 31, score: 8 },
+            { level: 3, emoji: '🎂', radius: 39, score: 16 },
+            { level: 4, emoji: '💎', radius: 48, score: 32 },
+            { level: 5, emoji: '🐸', radius: 58, score: 64 }
+        ];
+
+        const { Engine, Render, Runner, World, Bodies, Events } = Matter;
+        const width = 336, height = 478;
+        const engine = Engine.create();
+        const container = document.getElementById('game-container');
+        
+        const render = Render.create({
+            element: container, engine: engine,
+            options: { width, height, wireframes: false, background: 'transparent' }
+        });
+
+        const ground = Bodies.rectangle(width/2, height + 25, width, 50, { isStatic: true });
+        const leftWall = Bodies.rectangle(-25, height/2, 50, height*2, { isStatic: true });
+        const rightWall = Bodies.rectangle(width + 25, height/2, 50, height*2, { isStatic: true });
+        World.add(engine.world, [ground, leftWall, rightWall]);
+
+        Render.run(render);
+        const runner = Runner.create();
+        Runner.run(runner, engine);
+
+        let score = 0;
+        let currentLevel = 0;
+        let nextLevel = Math.floor(Math.random() * 3);
+        let canDrop = true;
+        let gameOver = false;
+        document.getElementById('next-gift').innerText = GIFTS[nextLevel].emoji;
+
+        Events.on(render, 'afterRender', () => {
+            const ctx = render.context;
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            engine.world.bodies.forEach(body => {
+                if (body.giftLevel !== undefined) {
+                    const g = GIFTS[body.giftLevel];
+                    ctx.font = `${g.radius * 1.35}px Arial`;
+                    ctx.fillText(g.emoji, body.position.x, body.position.y);
+                }
+            });
+        });
+
+        container.addEventListener('pointerdown', (e) => {
+            if (!canDrop || gameOver) return;
+            const rect = container.getBoundingClientRect();
+            let x = e.clientX - rect.left;
+            const g = GIFTS[currentLevel];
+            x = Math.max(g.radius + 5, Math.min(width - g.radius - 5, x));
+
+            spawnGift(x, 35, currentLevel);
+            canDrop = false;
+            currentLevel = nextLevel;
+            nextLevel = Math.floor(Math.random() * 3);
+            document.getElementById('next-gift').innerText = GIFTS[nextLevel].emoji;
+            setTimeout(() => { canDrop = true; }, 450);
+        });
+
+        function spawnGift(x, y, level) {
+            const g = GIFTS[level];
+            const body = Bodies.circle(x, y, g.radius, {
+                restitution: 0.2, friction: 0.5,
+                render: { fillStyle: '#23293a', strokeStyle: '#3c4663', lineWidth: 2 }
+            });
+            body.giftLevel = level;
+            body.createdAt = Date.now();
+            World.add(engine.world, body);
+        }
+
+        Events.on(engine, 'collisionStart', (event) => {
+            event.pairs.forEach(pair => {
+                const { bodyA, bodyB } = pair;
+                if (bodyA.giftLevel !== undefined && bodyA.giftLevel === bodyB.giftLevel) {
+                    const level = bodyA.giftLevel;
+                    if (level < GIFTS.length - 1 && !bodyA.merged && !bodyB.merged) {
+                        bodyA.merged = bodyB.merged = true;
+                        const midX = (bodyA.position.x + bodyB.position.x) / 2;
+                        const midY = (bodyA.position.y + bodyB.position.y) / 2;
+                        World.remove(engine.world, [bodyA, bodyB]);
+                        spawnGift(midX, midY, level + 1);
+                        score += GIFTS[level + 1].score;
+                        document.getElementById('score').innerText = score;
+                        tg.HapticFeedback.impactOccurred('medium');
+                    }
+                }
+            });
+        });
+
+        setInterval(() => {
+            if (gameOver) return;
+            const now = Date.now();
+            engine.world.bodies.forEach(body => {
+                if (body.giftLevel !== undefined && (now - body.createdAt > 1500)) {
+                    if (body.position.y - GIFTS[body.giftLevel].radius < 75) {
+                        gameOver = true;
+                        document.getElementById('final-score').innerText = score;
+                        document.getElementById('modal').style.display = 'flex';
+                        tg.HapticFeedback.notificationOccurred('error');
+                    }
+                }
+            });
+        }, 500);
+
+        function useSponsorBonus() {
+            tg.openTelegramLink('https://t.me');
+            engine.world.bodies.slice().forEach(body => {
+                if (body.giftLevel !== undefined && body.giftLevel <= 1) {
+                    World.remove(engine.world, body);
+                }
+            });
+            gameOver = false;
+            document.getElementById('modal').style.display = 'none';
+        }
+    </script>
+</body>
+</html>
